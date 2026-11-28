@@ -51,7 +51,11 @@ class DevelopmentDemoSeederTest extends TestCase
         $this->assertNotNull($report['summary']['operating_profit_estimate']);
         $this->assertSame('650.00', $report['current']['retained_customer_credit']);
         $this->assertSame('650.00', $report['current']['void_confirmed_funds_held']);
-        $this->assertSame([], DB::select('PRAGMA foreign_key_check'));
+        if (DB::getDriverName() === 'sqlite') {
+            $this->assertSame([], DB::select('PRAGMA foreign_key_check'));
+        } else {
+            $this->assertSame([], DB::select("SELECT conname FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND contype IN ('f', 'c') AND NOT convalidated"));
+        }
     }
 
     public function test_rerun_never_resets_passwords_balances_or_user_edits(): void

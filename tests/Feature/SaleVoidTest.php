@@ -215,6 +215,15 @@ class SaleVoidTest extends TestCase
     public function test_migration_roundtrip_keeps_sale_and_stock_and_refuses_void_history(): void
     {
         $sale = $this->sale();
+        $replacementMigration = $operationsMigration = null;
+        if (DB::getDriverName() === 'pgsql') {
+            // Remove newer PostgreSQL foreign-key dependencies. SQLite's
+            // populated-table rebuilds cannot run inside RefreshDatabase's transaction.
+            $replacementMigration = require database_path('migrations/2026_11_24_000013_link_replacement_entries.php');
+            $replacementMigration->down();
+            $operationsMigration = require database_path('migrations/2026_11_24_000012_create_shop_operations.php');
+            $operationsMigration->down();
+        }
         $payoutMigration = require database_path('migrations/2026_11_23_000011_create_customer_credit_payouts.php');
         $payoutMigration->down();
         $resolutionMigration = require database_path('migrations/2026_11_23_000010_create_void_resolutions.php');
@@ -224,6 +233,8 @@ class SaleVoidTest extends TestCase
         $migration->up();
         $resolutionMigration->up();
         $payoutMigration->up();
+        $operationsMigration?->up();
+        $replacementMigration?->up();
         $this->assertSame('2.000', $this->product->refresh()->quantity_on_hand);
         $this->assertDatabaseCount('payments', 1);
         $this->void($sale);

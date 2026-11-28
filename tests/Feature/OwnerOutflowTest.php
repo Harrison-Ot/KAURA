@@ -161,6 +161,15 @@ class OwnerOutflowTest extends TestCase
         $batch = $service->draft($this->owner, ['kind' => 'stock_receipt', 'submission_key' => (string) Str::uuid(), 'effective_on' => '2026-11-23', 'source_note' => 'Paid supplier invoice', 'supplier_name' => 'Supplier One', 'delivery_reference' => 'DEL-1', 'payment_method' => 'cash', 'amount_paid' => '10.00', 'rows' => [['sku' => $product->sku, 'unit' => 'piece', 'quantity' => '2', 'unit_cost' => '5.00']]]);
         $service->post($this->owner, $batch, 'Reviewed delivery');
         $this->get('/owner/outflows')->assertInertia(fn (Assert $page) => $page->where('totals.stock_purchase', '10.00')->where('totals.expense', '0.00')->where('outflows.data.0.recipient', 'Supplier One'));
+        $replacementMigration = $operationsMigration = null;
+        if (DB::getDriverName() === 'pgsql') {
+            // Remove newer PostgreSQL foreign-key dependencies. SQLite's
+            // populated-table rebuilds cannot run inside RefreshDatabase's transaction.
+            $replacementMigration = require database_path('migrations/2026_11_24_000013_link_replacement_entries.php');
+            $replacementMigration->down();
+            $operationsMigration = require database_path('migrations/2026_11_24_000012_create_shop_operations.php');
+            $operationsMigration->down();
+        }
         $payoutMigration = require database_path('migrations/2026_11_23_000011_create_customer_credit_payouts.php');
         $payoutMigration->down();
         $resolutionMigration = require database_path('migrations/2026_11_23_000010_create_void_resolutions.php');
@@ -170,6 +179,8 @@ class OwnerOutflowTest extends TestCase
         $migration->up();
         $resolutionMigration->up();
         $payoutMigration->up();
+        $operationsMigration?->up();
+        $replacementMigration?->up();
         $this->assertDatabaseCount('cash_outflows', 1);
         $this->assertDatabaseHas('cash_outflows', ['batch_id' => $batch->id, 'amount_minor' => 1000]);
         $this->assertSame('2.000', $product->refresh()->quantity_on_hand);
@@ -195,7 +206,8 @@ class OwnerOutflowTest extends TestCase
         $this->get('/owner/outflows?page=2')->assertInertia(fn (Assert $page) => $page->has('outflows.data', 1)->where('totals.expense', '21.21'));
         $csv = $this->get('/owner/outflows/export')->assertOk()->streamedContent();
         $this->assertCount(22, preg_split('/\r?\n/', trim($csv)));
-        $this->assertStringContainsString('OUT-000021', $csv);
+        $lastId = CashOutflow::query()->max('id');
+        $this->assertStringContainsString('OUT-'.str_pad((string) $lastId, 6, '0', STR_PAD_LEFT), $csv);
     }
 
     public function test_aggregate_overflow_cannot_post_partial_money_or_audit(): void

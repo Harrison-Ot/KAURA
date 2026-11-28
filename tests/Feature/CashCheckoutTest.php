@@ -46,7 +46,7 @@ class CashCheckoutTest extends TestCase
         $employee = User::factory()->create();
         $this->actingAs($employee);
         $sale = $this->checkout($this->data($product, '2', '50.00'));
-        $this->assertSame('KS-20261122-000001', $sale->reference);
+        $this->assertSame('KS-20261122-'.str_pad((string) $sale->id, 6, '0', STR_PAD_LEFT), $sale->reference);
         $this->assertSame(2000, $sale->total_minor);
         $this->assertSame(1402, $sale->cost_total_minor);
         $this->assertSame(3000, $sale->change_minor);
@@ -330,6 +330,15 @@ class CashCheckoutTest extends TestCase
     {
         $product = $this->stockedProduct();
         $movement = DB::table('stock_movements')->first();
+        $replacementMigration = $operationsMigration = null;
+        if (DB::getDriverName() === 'pgsql') {
+            // Remove newer PostgreSQL foreign-key dependencies. SQLite's
+            // populated-table rebuilds cannot run inside RefreshDatabase's transaction.
+            $replacementMigration = require database_path('migrations/2026_11_24_000013_link_replacement_entries.php');
+            $replacementMigration->down();
+            $operationsMigration = require database_path('migrations/2026_11_24_000012_create_shop_operations.php');
+            $operationsMigration->down();
+        }
         $payoutMigration = require database_path('migrations/2026_11_23_000011_create_customer_credit_payouts.php');
         $payoutMigration->down();
         $resolutionMigration = require database_path('migrations/2026_11_23_000010_create_void_resolutions.php');
@@ -353,6 +362,8 @@ class CashCheckoutTest extends TestCase
         $voidMigration->up();
         $resolutionMigration->up();
         $payoutMigration->up();
+        $operationsMigration?->up();
+        $replacementMigration?->up();
         $this->assertDatabaseHas('stock_movements', ['id' => $movement->id, 'batch_item_id' => $movement->batch_item_id, 'sale_item_id' => null]);
         $this->actingAs($this->owner);
         $this->checkout($this->data($product));

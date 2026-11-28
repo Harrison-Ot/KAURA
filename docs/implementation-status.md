@@ -4,7 +4,7 @@ Updated 24 November 2026 against the supplied version 1.1 specification. The ori
 
 ## Result
 
-The outstanding first-release application workflows have been implemented in this development workspace. Deployment acceptance is still open: the owner must supply and sign off the actual shop records and a pilot day; PostgreSQL integration, physical printer output and the production hosting configuration require their real target environments. Live STK Push remains deferred as the brief specifies.
+The outstanding first-release application workflows have been implemented in this development workspace. Local PostgreSQL integration and 11 concurrency scenarios passed on 28 November 2026; see the [verification report](postgres-test-report.md). Deployment acceptance is still open: the owner must supply and sign off the actual shop records and a pilot day; target PostgreSQL acceptance, physical printer output and the production hosting configuration require their real target environments. Live STK Push remains deferred as the brief specifies.
 
 ## Requirement map
 

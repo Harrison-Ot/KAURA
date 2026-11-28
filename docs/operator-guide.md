@@ -60,7 +60,7 @@ Run `php artisan kaura:backup-check` for file-based SQLite. It makes a consisten
 
 Before a real restore, stop writes/put the application into maintenance mode, take a fresh safety copy, and have the administrator restore the selected database with its matching code and configuration. Rehearse using a separate database first; confirm logins, statements, totals, receipts and stock movement reconciliation before accepting new shop activity. Do not run destructive schema rollback to correct live transactions: migrations refuse when linked operational history exists.
 
-For PostgreSQL deployment, use `pg_dump` and `pg_restore` into an isolated database and verify the same workflows. PostgreSQL integration has not been exercised in this workstation session. The SQLite backup command deliberately refuses PostgreSQL rather than claiming to verify it.
+For PostgreSQL deployment, use `pg_dump` and `pg_restore` into an isolated database and verify the same workflows. The [28 November PostgreSQL verification](postgres-test-report.md) passed the local application suite, concurrency scenarios and populated restore checks; target-server recovery acceptance remains required. The SQLite backup command deliberately refuses PostgreSQL rather than claiming to verify it.
 
 ## Pilot still required
 

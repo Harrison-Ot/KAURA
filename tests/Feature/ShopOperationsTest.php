@@ -165,7 +165,20 @@ class ShopOperationsTest extends TestCase
     public function test_operation_audit_failure_rolls_back_financial_and_stock_changes(): void
     {
         $sale = $this->sale('1');
-        DB::statement("CREATE TRIGGER fail_operation_audit BEFORE INSERT ON audit_events WHEN NEW.event LIKE 'shop_operation.%' BEGIN SELECT RAISE(ABORT, 'audit failed'); END");
+        if (DB::getDriverName() === 'pgsql') {
+            DB::unprepared(<<<'SQL'
+                CREATE FUNCTION fail_operation_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'audit failed';
+                END;
+                $$;
+                CREATE TRIGGER fail_operation_audit BEFORE INSERT ON audit_events
+                FOR EACH ROW WHEN (NEW.event LIKE 'shop_operation.%')
+                EXECUTE FUNCTION fail_operation_audit();
+                SQL);
+        } else {
+            DB::statement("CREATE TRIGGER fail_operation_audit BEFORE INSERT ON audit_events WHEN NEW.event LIKE 'shop_operation.%' BEGIN SELECT RAISE(ABORT, 'audit failed'); END");
+        }
         $this->post('/owner/operations', $this->returnData($sale->id, $sale->items->sole()->id, '1'))->assertServerError();
         $this->assertDatabaseCount('shop_operations', 0);
         $this->assertDatabaseCount('shop_operation_items', 0);

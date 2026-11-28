@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\Process\Process;
@@ -19,6 +20,17 @@ class CheckoutConcurrencyTest extends TestCase
         $database = $directory.'/checkout-race-'.Str::uuid().'.sqlite';
         touch($database);
         $environment = ['APP_ENV' => 'testing', 'DB_CONNECTION' => 'sqlite', 'DB_DATABASE' => $database, 'DB_URL' => '', 'CHECKOUT_RACE_DB' => $database, 'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'QUEUE_CONNECTION' => 'sync'];
+        $postgresDatabase = null;
+        if (config('database.default') === 'pgsql') {
+            if (! str_starts_with((string) config('database.connections.pgsql.database'), 'kaura_test')) {
+                throw new \RuntimeException('Concurrency tests require a disposable kaura_test database.');
+            }
+            $postgresDatabase = 'kaura_test_race_'.str_replace('-', '', (string) Str::uuid());
+            DB::statement('CREATE DATABASE "'.$postgresDatabase.'"');
+            $environment = [...$environment, 'DB_CONNECTION' => 'pgsql', 'DB_DATABASE' => $postgresDatabase,
+                'DB_HOST' => (string) config('database.connections.pgsql.host'), 'DB_PORT' => (string) config('database.connections.pgsql.port'),
+                'DB_USERNAME' => (string) config('database.connections.pgsql.username'), 'DB_PASSWORD' => (string) config('database.connections.pgsql.password')];
+        }
         $script = base_path('tests/Support/checkout-race.php');
         $workers = [];
         try {
@@ -58,6 +70,9 @@ class CheckoutConcurrencyTest extends TestCase
                 if ($process->isRunning()) {
                     $process->stop(0);
                 }
+            }
+            if ($postgresDatabase !== null) {
+                DB::statement('DROP DATABASE "'.$postgresDatabase.'"');
             }
             foreach (['', '-wal', '-shm', '.read-1', '.read-2'] as $suffix) {
                 if (file_exists($database.$suffix)) {

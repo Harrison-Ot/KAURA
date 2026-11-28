@@ -34,10 +34,20 @@ if (PHP_SAPI !== 'cli' || ! is_string($target) || $root === false || realpath(di
 }
 $app = require dirname(__DIR__, 2).'/bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
-if (! app()->environment('testing') || config('database.default') !== 'sqlite' || realpath(config('database.connections.sqlite.database')) !== realpath($target)) {
+$driver = config('database.default');
+$isolated = $driver === 'sqlite'
+    ? realpath(config('database.connections.sqlite.database')) === realpath($target)
+    : ($driver === 'pgsql' && preg_match('/^kaura_test_race_[a-f0-9]{32}$/', (string) config('database.connections.pgsql.database')) === 1
+        && in_array(config('database.connections.pgsql.host'), ['127.0.0.1', 'localhost', '::1'], true));
+if (! app()->environment('testing') || ! $isolated || is_file(dirname(__DIR__, 2).'/bootstrap/cache/config.php')) {
     throw new RuntimeException('Refusing to run race fixtures outside the isolated testing database.');
 }
-DB::statement('PRAGMA busy_timeout = 10000');
+if ($driver === 'sqlite') {
+    DB::statement('PRAGMA busy_timeout = 10000');
+} else {
+    DB::statement("SET lock_timeout = '15s'");
+    DB::statement("SET statement_timeout = '20s'");
+}
 $mode = $argv[1] ?? '';
 $scenario = $mode === 'attempt' ? ($argv[3] ?? 'cash') : ($argv[2] ?? 'cash');
 if (! in_array($scenario, ['cash', 'manual_duplicate', 'verification', 'collection', 'count_approval', 'expense', 'void', 'void_restock', 'void_refund', 'void_credit', 'credit_payout'], true)) {
@@ -45,7 +55,9 @@ if (! in_array($scenario, ['cash', 'manual_duplicate', 'verification', 'collecti
 }
 $manualData = ['submission_key' => (string) Str::uuid(), 'payment_method' => 'manual_mpesa', 'mpesa_code' => 'RACEABC123', 'mpesa_amount' => '10.00', 'expected_receiving_number' => '0712345678', 'items' => [['product_id' => 1, 'quantity' => '1', 'quoted_price' => '10.00']]];
 if ($mode === 'setup') {
-    DB::statement('PRAGMA journal_mode = WAL');
+    if ($driver === 'sqlite') {
+        DB::statement('PRAGMA journal_mode = WAL');
+    }
     Artisan::call('migrate', ['--force' => true]);
     $owner = User::factory()->create(['role' => 'owner']);
     foreach ([1, 2] as $worker) {
@@ -91,7 +103,7 @@ if ($mode === 'setup') {
     }
     $actor = in_array($scenario, ['verification', 'count_approval', 'expense', 'void', 'void_restock', 'void_refund', 'void_credit', 'credit_payout'], true) ? User::query()->where('role', 'owner')->firstOrFail() : User::query()->where('email', 'checkout-race-'.$worker.'@example.test')->firstOrFail();
     $interleaved = false;
-    DB::listen(function (QueryExecuted $query) use ($target, $worker, $scenario, &$interleaved): void {
+    $barrier = function (string $sql) use ($target, $worker, $scenario, $driver, &$interleaved): void {
         $table = $scenario === 'expense' ? 'from "cash_outflows"' : (in_array($scenario, ['verification', 'collection'], true) ? 'from "receivables"' : 'from "products"');
         if ($scenario === 'void') {
             $table = 'from "sale_voids"';
@@ -102,7 +114,11 @@ if ($mode === 'setup') {
         if ($scenario === 'credit_payout') {
             $table = 'from "customer_credit_payouts"';
         }
-        if ($interleaved || ! str_contains($query->sql, $table)) {
+        if ($driver === 'pgsql') {
+            // Every posting first serializes on the settings singleton.
+            $table = 'from "shop_settings"';
+        }
+        if ($interleaved || ! str_contains($sql, $table)) {
             return;
         }
         $interleaved = true;
@@ -117,7 +133,14 @@ if ($mode === 'setup') {
             usleep(10_000);
         } while (microtime(true) < $deadline);
         throw new RuntimeException('The second checkout did not reach its stock read.');
-    });
+    };
+    if ($driver === 'pgsql') {
+        // Rendezvous before SELECT FOR UPDATE: after it, one worker holds the
+        // row lock and waiting for the other worker's read would deadlock.
+        DB::connection()->beforeExecuting(fn (string $sql) => $barrier($sql));
+    } else {
+        DB::listen(fn (QueryExecuted $query) => $barrier($query->sql));
+    }
     try {
         if ($scenario === 'credit_payout') {
             app(CustomerCreditPayoutService::class)->pay($actor, 1, ['submission_key' => '00000000-0000-4000-8000-000000000011', 'payment_method' => 'cash', 'recipient' => 'Test customer', 'reason' => 'Owner returned retained credit']);
